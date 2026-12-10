@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#EEF0ED" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0D0F11" media="(prefers-color-scheme: dark)">
 <meta name="description" content="几个人一起记账：多币种按实时汇率换算、按分类和行程拆开看，随时知道谁该转给谁多少。">
@@ -19,6 +20,8 @@
 </head>
 <body>
 
+<a class="skip-link" href="#view">跳到正文</a>
+
 <div id="sprite-host" aria-hidden="true"></div>
 
 <div class="app">
@@ -34,8 +37,8 @@
 <!-- 移动端底部导航 -->
 <nav class="nav" id="nav" aria-label="主导航"></nav>
 
-<div id="overlay"></div>
-<div id="toast-host"></div>
+<dialog id="overlay" class="sheet-dialog"></dialog>
+<div id="toast-host" popover="manual" role="status" aria-live="polite"></div>
 
 <script src="./app.js" type="module"></script>
 </body>

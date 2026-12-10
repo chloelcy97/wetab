@@ -27,7 +27,9 @@ const brand = (cls = 'icon') =>
      <path d="M139 190 187 66" fill="none" stroke="currentColor"
            stroke-width="29" stroke-linecap="round"/>
    </svg>`;
-const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const uid = () => (typeof crypto !== 'undefined' && crypto.randomUUID)
+  ? crypto.randomUUID()
+  : Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ==========================================================================
@@ -1543,60 +1545,51 @@ function wireView() {
 }
 
 /* ==========================================================================
-   Toast
+   Toast（原生 Popover API）
    ========================================================================== */
 let toastTimer;
 function toast(msg, ic = 'check') {
   clearTimeout(toastTimer);
   const host = $('#toast-host');
   host.innerHTML = `<div class="toast">${icon(ic)}<span>${esc(msg)}</span></div>`;
-  const el = host.firstElementChild;
+  if (typeof host.showPopover === 'function') {
+    try { host.showPopover(); } catch {}
+  }
   toastTimer = setTimeout(() => {
-    if (host.firstElementChild !== el) return;    // 期间又弹了一条，交给它自己收场
-    if (reduceMotion()) { host.innerHTML = ''; return; }
-    el.classList.add('is-closing');
-    const done = () => { if (host.firstElementChild === el) host.innerHTML = ''; };
-    el.addEventListener('animationend', done, { once: true });
-    setTimeout(done, exitMs(el));
-  }, 2600);
+    if (typeof host.hidePopover === 'function') {
+      try { host.hidePopover(); } catch {}
+    } else {
+      host.replaceChildren();
+    }
+  }, 2400);
 }
 
 /* ==========================================================================
-   Sheet 基础设施
+   Sheet 基础设施（原生 <dialog> 顶层渲染）
    ========================================================================== */
 let closeSheet = null;
-let lockedAt = 0;
-/* 每开一次加一。关闭带动画，收尾是异步的 —— 期间可能又开了新抽屉，
-   那时旧的收尾必须认出「已经不是我那一代了」，否则会把新抽屉一起清掉。 */
-let sheetGen = 0;
+let sheetDismissible = true;
+let dialogWired = false;
 
-/** 退场动画实际要跑多久，加一点余量。读算好的样式，免得和 CSS 里的时长各说各话。 */
-function exitMs(el) {
-  return (parseFloat(getComputedStyle(el).animationDuration) || 0.26) * 1000 + 40;
-}
-
-/* iOS 上 overflow:hidden 拦不住背景滚动，得把 body 定住再还原位置 */
-function lockScroll() {
-  // 已经锁着就别再记一次：这时 body 是 fixed，window.scrollY 是 0，
-  // 记下去就把真正的位置冲掉了。关抽屉带动画之后，解锁会晚于下一次上锁，会撞上。
-  if (document.body.classList.contains('is-locked')) return;
-  lockedAt = window.scrollY || 0;
-  document.body.style.top = `-${lockedAt}px`;
-  document.body.classList.add('is-locked');
-}
-function unlockScroll() {
-  document.body.classList.remove('is-locked');
-  document.body.style.top = '';
-  window.scrollTo(0, lockedAt);
+function ensureDialogWired(host) {
+  if (dialogWired) return;
+  dialogWired = true;
+  host.addEventListener('cancel', (ev) => {
+    ev.preventDefault();
+    if (sheetDismissible) closeSheetNow();
+  });
+  host.addEventListener('click', (ev) => {
+    if (ev.target === host && sheetDismissible) closeSheetNow();
+  });
 }
 
 function openSheet({ title, body, foot, onMount, dismissible = true }) {
-  closeSheetNow({ instant: true });   // 让位给新的，DOM 马上就要被换掉，没必要演退场
-  const gen = ++sheetGen;
+  closeSheetNow({ instant: true });
+  sheetDismissible = dismissible;
   const host = $('#overlay');
+  ensureDialogWired(host);
   host.innerHTML = `
-    <div class="scrim" ${dismissible ? 'data-close' : ''}></div>
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="sheet" aria-label="${esc(title)}">
       <div class="sheet__head">
         <span class="sheet__title">${esc(title)}</span>
         ${dismissible ? `<button class="iconbtn" data-close aria-label="${tr('act.close')}">${icon('x')}</button>` : ''}
@@ -1604,32 +1597,13 @@ function openSheet({ title, body, foot, onMount, dismissible = true }) {
       <div class="sheet__body">${body}</div>
       ${foot ? `<div class="sheet__foot">${foot}</div>` : ''}
     </div>`;
-  lockScroll();
-  // 不要直接把 closeSheetNow 当处理器：那样会把 Event 当成选项对象传进去
+  if (!host.open) host.showModal();
   host.querySelectorAll('[data-close]').forEach((el) => el.onclick = () => closeSheetNow());
 
-  const onKey = (ev) => { if (ev.key === 'Escape' && dismissible) closeSheetNow(); };
-  document.addEventListener('keydown', onKey);
-  closeSheet = ({ instant = false } = {}) => {
-    document.removeEventListener('keydown', onKey);
+  closeSheet = () => {
     closeSheet = null;
-
-    let cleaned = false;
-    const done = () => {
-      if (cleaned || gen !== sheetGen) return;   // 期间开了新的，那份 DOM 不归我清
-      cleaned = true;
-      host.innerHTML = '';
-      unlockScroll();
-    };
-    const sheet = host.querySelector('.sheet');
-    if (instant || reduceMotion() || !sheet) { done(); return; }
-
-    host.querySelector('.scrim')?.classList.add('is-closing');
-    sheet.classList.add('is-closing');
-    // 时长从算好的样式里读，不写死：这样改 --t-base 不用回来同步一个数字。
-    // animationend 优先，但不能只靠它 —— 标签页在后台、或元素被提前换掉时它不会来。
-    sheet.addEventListener('animationend', done, { once: true });
-    setTimeout(done, exitMs(sheet));
+    if (host.open) host.close();
+    host.replaceChildren();
   };
   onMount?.(host);
   host.querySelector('input, select, button:not([data-close])')?.focus?.();
